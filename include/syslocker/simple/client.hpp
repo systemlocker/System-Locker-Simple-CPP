@@ -2,6 +2,7 @@
 
 #include "export.hpp"
 #include "http.hpp"
+#include "invisible_folder.hpp"
 #include "result.hpp"
 #include "sso.hpp"
 
@@ -60,11 +61,19 @@ namespace syslocker::simple
         /// The System Locker API root. HTTPS is enforced.
         std::string baseUrl = "https://systemlocker.net";
 
+        /// The Invisible Folder root. HTTPS is enforced.
+        std::string invisibleFolderBaseUrl = "https://invisiblefolder.net";
+
         /// Identifies the client to the server.
-        std::string userAgent = "systemlocker-simple-cpp/0.1";
+        std::string userAgent = "systemlocker-simple-cpp/1.0.0";
 
         /// When set, checked against the system's expected program digest.
         std::string programDigest;
+
+        /// Only required to read Invisible Folder metadata for API Available,
+        /// Password Protected, and System Locker Simple files. System Locker
+        /// Advanced files are not reachable from the Simple clients.
+        std::string invisibleFolderApiKey;
 
         /// The management API key. Only needed for the Management sub-API.
         std::string apiKey;
@@ -180,10 +189,14 @@ namespace syslocker::simple
         /// The management sub-API. Requires Config::apiKey.
         Management management() const noexcept { return Management(*this); }
 
+        /// The Invisible Folder sub-API (GET downloads and metadata).
+        InvisibleFolder invisibleFolder() const noexcept { return InvisibleFolder(*this); }
+
         const Config &config() const noexcept { return config_; }
 
     private:
         friend class Management;
+        friend class InvisibleFolder;
 
         Result<FormFields> baseFields();
         Result<bool> authenticate(FormFields fields);

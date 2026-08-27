@@ -12,7 +12,9 @@ namespace syslocker::simple
         Configuration,
         // The HTTP exchange failed or returned a non-2xx status.
         Transport,
-        // The server reported an internal database error (reason "dbe").
+        // The server misbehaved: an internal database error (reason "dbe"),
+        // or — for the Invisible Folder module — a 2xx response this library
+        // could not parse.
         Server,
         // The server rejected the request for a known, license-related
         // reason (frozen key, banned HWID, bad credentials...).

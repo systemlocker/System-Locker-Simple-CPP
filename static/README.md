@@ -7,7 +7,7 @@ of libcurl, OpenSSL Crypto, and zlib. It does not require Simple, curl,
 OpenSSL, or zlib DLLs at runtime.
 
 The current release archive is named
-`systemlocker-simple-sdk-0.1.0-win64-static.zip` and is also available as the
+`systemlocker-simple-sdk-1.0.0-win64-static.zip` and is also available as the
 `static/` directory in this repository.
 
 The package is just headers, libraries, and license texts — it ships no build

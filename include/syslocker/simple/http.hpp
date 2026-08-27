@@ -13,6 +13,7 @@
 namespace syslocker::simple
 {
     using FormFields = std::vector<std::pair<std::string, std::string>>;
+    using HttpHeaders = std::vector<std::pair<std::string, std::string>>;
 
     struct SYSLOCKER_SIMPLE_API HttpResponse
     {
@@ -34,12 +35,22 @@ namespace syslocker::simple
     public:
         virtual ~IHttpClient() = default;
         virtual HttpResponse post(std::string_view url, const FormFields &fields) = 0;
+
+        // Invisible Folder downloads and metadata use GET with headers. The
+        // default keeps existing custom transports source-compatible until
+        // they opt in.
+        virtual HttpResponse get(std::string_view, const HttpHeaders &)
+        {
+            HttpResponse response;
+            response.error = "This HTTP client does not support GET requests.";
+            return response;
+        }
     };
 
     struct CurlHttpOptions
     {
         std::chrono::milliseconds timeout{15000};
-        std::string userAgent = "systemlocker-simple-cpp/0.1";
+        std::string userAgent = "systemlocker-simple-cpp/1.0.0";
     };
 
     SYSLOCKER_SIMPLE_API std::unique_ptr<IHttpClient> makeCurlHttpClient(CurlHttpOptions options = {});
