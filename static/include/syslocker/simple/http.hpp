@@ -36,6 +36,15 @@ namespace syslocker::simple
         virtual ~IHttpClient() = default;
         virtual HttpResponse post(std::string_view url, const FormFields &fields) = 0;
 
+        // Management uses JSON and bearer headers; form-only custom transports
+        // remain usable for authentication until they implement this operation.
+        virtual HttpResponse requestJson(std::string_view, std::string_view, const std::string &, const HttpHeaders &)
+        {
+            HttpResponse response;
+            response.error = "HTTP client must implement requestJson for management";
+            return response;
+        }
+
         // Invisible Folder downloads and metadata use GET with headers. The
         // default keeps existing custom transports source-compatible until
         // they opt in.
@@ -50,7 +59,7 @@ namespace syslocker::simple
     struct CurlHttpOptions
     {
         std::chrono::milliseconds timeout{15000};
-        std::string userAgent = "systemlocker-simple-cpp/1.2.0";
+        std::string userAgent = "systemlocker-simple-cpp/2.0.0";
     };
 
     SYSLOCKER_SIMPLE_API std::unique_ptr<IHttpClient> makeCurlHttpClient(CurlHttpOptions options = {});

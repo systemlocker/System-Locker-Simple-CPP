@@ -30,7 +30,7 @@ namespace syslocker::simple
         const std::set<std::string> &deniedReasons()
         {
             static const std::set<std::string> reasons = {
-                "no username", "no password", "no key", "no sys", "no hwid",
+                "NIGHTFLYER_LEASE_ACTIVE", "no version", "no username", "no password", "no key", "no sys", "no hwid",
                 "false", // missing version
                 "not verified", "bad u/p", "bad key", "bad keys", "frozen",
                 "paused", "destitute", "user limit", "hwid banned",

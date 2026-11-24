@@ -5,7 +5,9 @@
 #include "syslocker/simple/hwid.hpp"
 #include "slhwid/slhwid.hpp"
 
+#include <nlohmann/json.hpp>
 #include <algorithm>
+#include <climits>
 #include <cctype>
 #include <stdexcept>
 #include <utility>
@@ -360,95 +362,153 @@ namespace syslocker::simple
 
     // ── management ───────────────────────────────────────────────────
 
-    Management::Management(const Client &client) : client_(client) {}
-
-    Result<std::string> Management::post(FormFields fields) const
+    namespace
     {
-        if (client_.config_.apiKey.empty())
-            return Result<std::string>::fail(ErrorKind::Configuration, "", "management API key not configured");
-        fields.emplace_back("key", client_.config_.apiKey);
-        auto response = client_.request("/api/v1", fields);
-        if (!response)
-            return Result<std::string>::fail(response.error());
-        return response->first;
+        std::string pathSegment(const std::string &value)
+        {
+            const char *hex = "0123456789ABCDEF";
+            std::string result;
+            for (const unsigned char character : value)
+            {
+                if ((character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') ||
+                    (character >= '0' && character <= '9') || character == '-' || character == '_' || character == '.' || character == '~')
+                    result.push_back(static_cast<char>(character));
+                else
+                {
+                    result.push_back('%');
+                    result.push_back(hex[character >> 4]);
+                    result.push_back(hex[character & 15]);
+                }
+            }
+            return result;
+        }
     }
 
-    Result<int> Management::redeemedUserCount()
+    Management::Management(const Client &client) : client_(client) {}
+    std::string Management::systemPath() const { return "/systems/" + pathSegment(client_.config_.systemId); }
+    std::string Management::keyPath(const std::string &license) const { return systemPath() + "/keys/" + pathSegment(license); }
+
+    Result<std::string> Management::request(const std::string &method, const std::string &path, const std::string &json) const
     {
-        auto body = post({{"select", "users"}});
-        if (!body)
-            return Result<int>::fail(body.error());
+        const auto &credential = client_.config_.apiKey;
+        if (credential.empty() || credential.find_first_of("\r\n") != std::string::npos)
+            return Result<std::string>::fail(ErrorKind::Configuration, "", "a management bearer credential is required");
+        if ((method != "GET" && method != "POST" && method != "PUT" && method != "PATCH" && method != "DELETE") ||
+            path.empty() || path.front() != '/' || path.starts_with("//") || path.find('#') != std::string::npos)
+            return Result<std::string>::fail(ErrorKind::Configuration, "", "invalid management method or resource path");
+        const auto body = json.empty() && (method == "POST" || method == "PUT" || method == "PATCH") ? "{}" : json;
+        auto response = client_.http_->requestJson(method, client_.endpoint("/api/v2" + path), body,
+            {{"Authorization", "Bearer " + credential}, {"Accept", "application/json"}});
+        if (!response.error.empty())
+            return Result<std::string>::fail(ErrorKind::Transport, "", response.error);
         try
         {
-            return std::stoi(*body);
+            const auto payload = nlohmann::json::parse(response.body);
+            if (!response.ok())
+            {
+                // Fall back to the HTTP status when the error envelope is
+                // absent or malformed, so callers still get a useful message.
+                std::string code;
+                std::string message = "management HTTP " + std::to_string(response.status);
+                if (payload.is_object() && payload.contains("error") && payload["error"].is_object())
+                {
+                    const auto &error = payload["error"];
+                    if (error.contains("code") && error["code"].is_string())
+                        code = error["code"].get<std::string>();
+                    if (error.contains("message") && error["message"].is_string() && !error["message"].get<std::string>().empty())
+                        message = error["message"].get<std::string>();
+                }
+                return Result<std::string>::fail(ErrorKind::Transport, code, message);
+            }
+            if (!payload.is_object() || !payload.contains("data"))
+                return Result<std::string>::fail(ErrorKind::UnknownReason, "", "management response is missing data");
+            return payload["data"].dump();
         }
-        catch (const std::exception &)
+        catch (const nlohmann::json::exception &)
         {
-            return Result<int>::fail(ErrorKind::UnknownReason, *body,
-                                     "non-numeric users response: " + *body);
+            return Result<std::string>::fail(ErrorKind::Transport, "", "management returned invalid JSON data (HTTP " + std::to_string(response.status) + ")");
         }
     }
 
+    Result<std::string> Management::permissions()
+    {
+        auto data = request("GET", "/permissions");
+        if (!data) return data;
+        try
+        {
+            const auto scopes = nlohmann::json::parse(*data).at("scopes");
+            if (scopes.is_array() && std::all_of(scopes.begin(), scopes.end(), [](const auto &scope) { return scope.is_string(); }))
+                return scopes.dump();
+        }
+        catch (const nlohmann::json::exception &) {}
+        return Result<std::string>::fail(ErrorKind::Transport, "", "invalid permissions data");
+    }
+    Result<int> Management::redeemedUserCount()
+    {
+        auto data = request("GET", systemPath() + "/statistics");
+        if (!data) return Result<int>::fail(data.error());
+        try
+        {
+            const auto total = nlohmann::json::parse(*data).at("total_users");
+            if (total.is_number_integer() && total.get<long long>() >= 0 && total.get<long long>() <= INT_MAX)
+                return static_cast<int>(total.get<long long>());
+        }
+        catch (const nlohmann::json::exception &) {}
+        return Result<int>::fail(ErrorKind::Transport, "", "invalid statistics data");
+    }
     Result<std::string> Management::keyStatus(const std::string &license)
     {
-        return post({{"select", "key"}, {"lkey", license}});
+        auto data = request("GET", keyPath(license));
+        if (!data) return data;
+        try
+        {
+            // claim_type is always "user", "mikros" or "unclaimed"; get<>
+            // rejects any non-string value.
+            return nlohmann::json::parse(*data).at("claim_type").get<std::string>();
+        }
+        catch (const nlohmann::json::exception &) { return Result<std::string>::fail(ErrorKind::Transport, "", "invalid key data"); }
     }
-
     Result<Expiration> Management::keyExpiration(const std::string &license)
     {
-        auto body = post({{"select", "expiration"}, {"lkey", license}});
-        if (!body)
-            return Result<Expiration>::fail(body.error());
-        Expiration expirationValue;
-        expirationValue.expiresAt = *body;
-        std::string lower = *body;
-        std::transform(lower.begin(), lower.end(), lower.begin(),
-                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        expirationValue.permanent = lower == "permanent" || lower == "never" || *body == "0";
-        return expirationValue;
+        auto data = request("GET", keyPath(license));
+        if (!data) return Result<Expiration>::fail(data.error());
+        try
+        {
+            const auto key = nlohmann::json::parse(*data);
+            const auto expiry = key.at("expires_at");
+            // An unredeemed duration key also has null expiry; do not infer permanence from null alone.
+            return Expiration{expiry.is_null() && !key.at("redeemed_at").is_null(), expiry.is_null() ? "" : expiry.get<std::string>()};
+        }
+        catch (const nlohmann::json::exception &) { return Result<Expiration>::fail(ErrorKind::Transport, "", "invalid key data"); }
     }
-
-    Result<std::string> Management::resetHwid(const std::string &license, bool asAdmin)
-    {
-        FormFields fields{{"command", "hwidreset"}, {"license", license}};
-        if (!asAdmin)
-            fields.emplace_back("as_admin", "false");
-        return post(std::move(fields));
-    }
-
-    Result<std::string> Management::resetAllHwids()
-    {
-        return post({{"command", "systemhwidreset"}});
-    }
-
+    Result<std::string> Management::resetHwid(const std::string &license) { return request("POST", keyPath(license) + "/hwid-reset"); }
+    Result<std::string> Management::resetAllHwids() { return request("POST", systemPath() + "/keys/hwid-reset"); }
     Result<std::string> Management::generateKeys(int expire, int count, const std::string &note)
     {
-        if (count < 1 || count > 100)
-            return Result<std::string>::fail(ErrorKind::Configuration, "", "count must be in [1, 100]");
-        if (note.size() > 250)
-            return Result<std::string>::fail(ErrorKind::Configuration, "",
-                                             "note must be at most 250 characters");
-        FormFields fields{
-            {"command", "genkeys"},
-            {"expire", std::to_string(expire)},
-            {"count", std::to_string(count)},
-        };
-        if (!note.empty())
-            fields.emplace_back("note", note);
-        return post(std::move(fields));
+        if (count < 1 || count > 100) return Result<std::string>::fail(ErrorKind::Configuration, "", "count must be in [1, 100]");
+        if (note.size() > 250) return Result<std::string>::fail(ErrorKind::Configuration, "", "note must be at most 250 characters");
+        const int durations[] = {0, 86400, 604800, 2592000, 7776000, 31536000};
+        if (expire < 0 || expire > 5) return Result<std::string>::fail(ErrorKind::Configuration, "", "invalid expiry preset");
+        nlohmann::json policy = {{"type", "perpetual"}};
+        if (expire) policy = {{"type", "after_redemption"}, {"seconds", durations[expire]}};
+        auto data = request("POST", systemPath() + "/keys", nlohmann::json{{"count", count}, {"notes", note}, {"expiry", policy}}.dump());
+        if (!data) return data;
+        try
+        {
+            std::string result;
+            for (const auto &key : nlohmann::json::parse(*data).at("keys").get<std::vector<std::string>>())
+            {
+                if (!result.empty()) result += '\n';
+                result += key;
+            }
+            return result;
+        }
+        catch (const nlohmann::json::exception &) { return Result<std::string>::fail(ErrorKind::Transport, "", "invalid generated keys data"); }
     }
-
-    Result<std::string> Management::banKey(const std::string &license)
+    Result<std::string> Management::banKey(const std::string &license) { return request("DELETE", keyPath(license)); }
+    Result<std::string> Management::addTime(const std::string &license, std::int64_t seconds)
     {
-        return post({{"command", "bankey"}, {"license", license}});
-    }
-
-    Result<std::string> Management::adjustExpiry(const std::string &license, const std::string &newExpiry,
-                                                 const std::string &tz)
-    {
-        return post({{"command", "adjustexpiry"},
-                     {"license", license},
-                     {"newexpiry", newExpiry},
-                     {"tz", tz}});
+        if (seconds <= 0) return Result<std::string>::fail(ErrorKind::Configuration, "", "seconds must be a positive integer");
+        return request("POST", keyPath(license) + "/time", nlohmann::json{{"seconds", seconds}}.dump());
     }
 }

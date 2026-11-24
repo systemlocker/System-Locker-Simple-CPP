@@ -7,6 +7,7 @@
 #include "sso.hpp"
 
 #include <chrono>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -65,7 +66,7 @@ namespace syslocker::simple
         std::string invisibleFolderBaseUrl = "https://invisiblefolder.net";
 
         /// Identifies the client to the server.
-        std::string userAgent = "systemlocker-simple-cpp/1.2.0";
+        std::string userAgent = "systemlocker-simple-cpp/2.0.0";
 
         /// When set, checked against the system's expected program digest.
         std::string programDigest;
@@ -75,7 +76,7 @@ namespace syslocker::simple
         /// Advanced files are not reachable from the Simple clients.
         std::string invisibleFolderApiKey;
 
-        /// The management API key. Only needed for the Management sub-API.
+        /// The scoped v2 management bearer credential. Only needed for the Management sub-API.
         std::string apiKey;
     };
 
@@ -86,6 +87,8 @@ namespace syslocker::simple
         bool permanent = false;
         /// The formatted UTC expiry string (for example
         /// "2026-08-15 12:00:00 UTC"). "Never" for permanent keys.
+        /// Management::keyExpiration instead reports an RFC 3339 UTC
+        /// timestamp, or an empty string when the key has no fixed expiry.
         std::string expiresAt;
     };
 
@@ -110,39 +113,63 @@ namespace syslocker::simple
 
     class Client;
 
-    /// Wraps the POST /api/v1 management endpoint. Independent of the
-    /// authentication protocol and meant for your server-side tooling; treat
-    /// the API key as a secret. Access it through Client::management().
+    /// Wraps the Management API v2 (/api/v2). Independent of the
+    /// authentication protocol and meant for your server-side tooling.
+    /// Config::apiKey must hold a scoped v2 bearer credential for this
+    /// system; treat it as a secret. Access it through Client::management().
+    /// The HTTP client must implement IHttpClient::requestJson (the default
+    /// libcurl client does). On a non-2xx response, error().reason is the
+    /// server's error code (for example "INSUFFICIENT_SCOPE").
     class SYSLOCKER_SIMPLE_API Management
     {
     public:
-        /// Returns the number of redeemed keys for the system.
+        /// Calls any v2 resource path (relative to /api/v2, for example
+        /// "/permissions" or "/systems/{id}/nightflyer") and returns the
+        /// response's data member as serialized JSON. json is the request
+        /// body; POST, PUT and PATCH without one send "{}". Mutations are
+        /// never retried.
+        Result<std::string> request(const std::string &method, const std::string &path, const std::string &json = "") const;
+        /// Returns the credential's granted scopes as a serialized JSON
+        /// array. Requires no scope.
+        Result<std::string> permissions();
+        /// Returns the system's user count (accounts plus key-only
+        /// redemptions). The server refreshes it periodically, so it can lag
+        /// behind recent redemptions. Requires systems.read.
         Result<int> redeemedUserCount();
-        /// Returns the redemption status of a license key as a
-        /// human-readable string forwarded from the server.
+        /// Returns how a key is claimed: "user" (attached to an account),
+        /// "mikros" (redeemed without an account) or "unclaimed". Requires
+        /// keys.read.
         Result<std::string> keyStatus(const std::string &license);
-        /// Returns the expiration date of a license key.
+        /// Returns a key's expiry. permanent is only reported for redeemed
+        /// keys: an unredeemed duration key has no timestamp yet either.
+        /// Requires keys.read.
         Result<Expiration> keyExpiration(const std::string &license);
-        /// Resets the HWID of one key. asAdmin bypasses the 30-day cooldown.
-        Result<std::string> resetHwid(const std::string &license, bool asAdmin = false);
-        /// Resets the HWID of every key in the system. Use with care.
+        /// Administrative HWID reset of one key (no cooldown); returns the
+        /// key's details as JSON. Use Client::resetHwidForKey for
+        /// self-service resets. Requires keys.update.
+        Result<std::string> resetHwid(const std::string &license);
+        /// Resets the HWID of every key in the system; returns
+        /// {"updated":count}. Use with care. Requires keys.update.
         Result<std::string> resetAllHwids();
-        /// Generates count (1-100) license keys with the given expiry preset,
-        /// optionally annotated with a note (<=250 characters). The response
-        /// is the raw server body (typically the keys, one per line).
+        /// Generates count (1-100) license keys with expiry preset expire
+        /// (0 permanent, 1 day, 2 week, 3 month, 4 three months, 5 year),
+        /// optionally annotated with a note (<=250 bytes), and returns them
+        /// one per line. Duration presets start at redemption. Requires
+        /// keys.create.
         Result<std::string> generateKeys(int expire, int count, const std::string &note = "");
-        /// Permanently deletes a key.
+        /// Permanently deletes a key; returns {"deleted":true}. Requires
+        /// keys.delete.
         Result<std::string> banKey(const std::string &license);
-        /// Sets a key's expiry. newExpiry is a date the server understands
-        /// (for example "2026-12-31"), or "0" for permanent. tz is an IANA
-        /// timezone such as "America/Chicago".
-        Result<std::string> adjustExpiry(const std::string &license, const std::string &newExpiry, const std::string &tz);
+        /// Extends a key's expiry by a positive number of seconds; returns
+        /// the key's details as JSON. Replaces the retired absolute-expiry
+        /// adjustment, which has no v2 equivalent. Requires keys.update.
+        Result<std::string> addTime(const std::string &license, std::int64_t seconds);
 
     private:
         friend class Client;
         explicit Management(const Client &client);
-        Result<std::string> post(FormFields fields) const;
-
+        std::string systemPath() const;
+        std::string keyPath(const std::string &license) const;
         const Client &client_;
     };
 
