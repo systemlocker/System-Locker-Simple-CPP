@@ -66,7 +66,7 @@ namespace syslocker::simple
         std::string invisibleFolderBaseUrl = "https://invisiblefolder.net";
 
         /// Identifies the client to the server.
-        std::string userAgent = "systemlocker-simple-cpp/2.0.0";
+        std::string userAgent = "systemlocker-simple-cpp/2.1.0";
 
         /// When set, checked against the system's expected program digest.
         std::string programDigest;

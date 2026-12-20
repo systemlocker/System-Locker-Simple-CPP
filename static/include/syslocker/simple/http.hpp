@@ -59,7 +59,7 @@ namespace syslocker::simple
     struct CurlHttpOptions
     {
         std::chrono::milliseconds timeout{15000};
-        std::string userAgent = "systemlocker-simple-cpp/2.0.0";
+        std::string userAgent = "systemlocker-simple-cpp/2.1.0";
     };
 
     SYSLOCKER_SIMPLE_API std::unique_ptr<IHttpClient> makeCurlHttpClient(CurlHttpOptions options = {});
