@@ -1,11 +1,12 @@
 # System Locker Simple — C++
 
-Official C++20 client for the **System Locker Simple** protocol
+Official C++20 client for the **[System Locker Simple](https://systemlocker.net/documentation/simple-auth)** protocol
 (`POST /auth`): one request, one answer. No sessions, no heartbeats, no
 signatures — the right fit when the machine running the check is one you
 control (Threat Model 2). For software distributed to untrusted machines, use
-a **Bedrock** client instead: it verifies an Ed25519 signature on every
-response.
+a **[Bedrock](https://systemlocker.net/documentation/bedrock)** client instead: it verifies an Ed25519 signature on every
+response. See the [C++ Software Licensing guide](https://systemlocker.net/solutions/cpp-software-licensing)
+for a full overview of C++ licensing options.
 
 The repository is a source-only distribution. There are two ways to integrate
 the library into your own project:
@@ -78,7 +79,7 @@ auto count = client.management().redeemedUserCount();
 auto keys = client.management().generateKeys(3, 10, "june-batch");
 ```
 
-Management uses the Management API v2 (`/api/v2`). Set `Config::apiKey` to a
+Management uses the [Management API v2](https://systemlocker.net/documentation/management-api) (`/api/v2`). Set `Config::apiKey` to a
 scoped `slm_…` bearer credential created for this system, and keep it on
 servers you control. Authentication does not use it.
 
@@ -179,6 +180,14 @@ config.hwid = MyStableId();
 
 Set `config.hwid = "1"` only to explicitly disable device locking. An
 explicit `hwid` value (including `"1"`) always wins over both modes.
+
+## Documentation
+
+- [Simple API Reference](https://systemlocker.net/documentation/simple-auth): stateless `POST /auth` checks, responses, and self-service HWID resets
+- [C++ Software Licensing](https://systemlocker.net/solutions/cpp-software-licensing): choosing between Simple, Bedrock, Nightflyer, and Rampart for C++ apps
+- [Management API Reference](https://systemlocker.net/documentation/management-api): scoped v2 credentials, key generation, and administration
+- [Server-side Variables Reference](https://systemlocker.net/documentation/variables): retrieving protected values for licensed users
+- [SL-HWID Integration Guide](https://systemlocker.net/documentation/sl-hwid): fault-tolerant hardware binding shared across System Locker clients
 
 ## Security
 
